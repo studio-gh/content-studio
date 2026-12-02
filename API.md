@@ -1,74 +1,58 @@
 # Content Studio API
 
-Internal API contract for the Studio GH / Glermenrik workspace.
+API interna do workspace Studio GH / Glermenrik.
 
-Base URL (current production Worker):
-`https://content-studio-api.studio-gh.workers.dev`
+Base URL: `https://content-studio-api.studio-gh.workers.dev`
 
-> The endpoints added in the `feature/internal-use-api` branch are not live until the Worker is deployed.
+## Áreas da aplicação
 
-## Read endpoints
+- Visão geral
+- Central da Marca
+- Canto das Ideias
+- Biblioteca
+- Planejamento de Conteúdo
 
-### `GET /api/health`
-Returns service status and whether the Notion token is configured.
+O Notion permanece como fonte principal dos dados. O navegador conversa somente com o Cloudflare Worker.
 
-### `GET /api/profile`
-Returns the current brand profile from Notion.
+## Leitura
 
-Response:
-```json
-{ "ok": true, "profile": { "id": "...", "name": "...", "username": "..." } }
-```
+- `GET /api/health`: estado do serviço.
+- `GET /api/profile`: perfil principal da marca.
+- `GET /api/feed?limit=50`: publicações planejadas, ordenadas por data.
+- `GET /api/ideas`: Canto das Ideias, 50 registros por página.
+- `GET /api/assets`: Biblioteca, 50 registros por página.
 
-### `GET /api/feed?limit=50`
-Returns scheduled content items. The limit is capped at 50.
+Ideias e materiais retornam `hasMore` e `nextCursor`; enviar o cursor seguinte como parâmetro `cursor`.
 
-Response:
-```json
-{ "ok": true, "total": 1, "hasMore": false, "nextCursor": null, "posts": [] }
-```
-
-### `GET /api/ideas`
-Returns the newest records from Canto das Ideias (50 per request). Pass the returned `nextCursor` as the `cursor` query parameter to fetch the next page.
-
-Idea fields: `id`, `title`, `note`, `status`, `topic`, `source`, `createdAt`, `notionUrl`, `updatedAt`. Responses also include `hasMore` and `nextCursor`.
-
-### `GET /api/assets`
-Returns the newest records from Acervo (50 per request). Pass the returned `nextCursor` as the `cursor` query parameter to fetch the next page.
-
-Asset fields: `id`, `name`, `type`, `category`, `tags`, `brand`, `description`, `driveUrl`, `files`, `notionUrl`, `updatedAt`. Responses also include `hasMore` and `nextCursor`.
-
-## Write endpoints
+## Escrita atualmente disponível no Worker
 
 ### `POST /api/ideas`
-Creates a new idea in Canto das Ideias with status `Nova`.
 
-Request body:
-```json
-{
-  "key": "CONTENT_STUDIO_WRITE_KEY",
-  "title": "Required, max 180 characters",
-  "note": "Optional, max 2000 characters",
-  "topic": "Design",
-  "source": "https://example.com"
-}
-```
+Cria uma ideia no Notion com status `Nova`.
 
-Allowed topics: `Design`, `Tecnologia`, `Arte`, `Cultura`, `Negócios`, `Pessoal`.
+Campos: `title` obrigatório (até 180 caracteres), `note` opcional (até 2000), `topic` opcional e `source` opcional (URL http/https).
 
-- `title` is required.
-- `note`, `topic`, and `source` are optional.
-- `source`, when supplied, must use `http://` or `https://`.
-- Success returns HTTP 201 and the created `idea`.
-- Invalid input returns HTTP 400; missing server key returns HTTP 503; an incorrect key returns HTTP 401.
-
-**Security:** `NOTION_TOKEN` and `CONTENT_STUDIO_WRITE_KEY` are Worker secrets. Never commit either value or hardcode the write key in public browser JavaScript/HTML. The frontend write flow still needs a safe access pattern before it is enabled for everyday use.
+**Atenção:** o endpoint ainda usa uma chave de escrita no servidor. Não enviar essa chave pelo HTML ou JavaScript público. A criação pela interface fica desativada até existir autenticação segura para o usuário.
 
 ### `POST /api/reorder`
-Existing protected endpoint for saving feed order. Requires `CONTENT_STUDIO_WRITE_KEY` and an `orderedIds` array.
 
-## Current limitations
+Endpoint legado de ordenação. Não é necessário para o novo planejamento, que usa a propriedade Data.
 
-- Ideas and assets endpoints support cursor pagination, with 50 records per page.
-- Live validation against the deployed Worker and Notion is still required after deployment.
-- The Instagram preview HTML is intentionally frozen and is not part of this API change.
+## Segurança
+
+- `NOTION_TOKEN` e `CONTENT_STUDIO_WRITE_KEY` são secrets do Worker.
+- Nunca inserir secrets no repositório ou no navegador.
+- A aplicação não deve afirmar que uma área está conectada quando sua chamada falhar.
+
+## Pendências técnicas
+
+- Publicar/verificar a versão atual do Worker.
+- Validar compatibilidade da versão da API do Notion com as três bases.
+- Implementar leitura e escrita de múltiplas marcas, com filtro por `brand_id`.
+- Criar endpoints seguros para edição de perfil, publicações, ideias e materiais.
+- Configurar autenticação segura antes de habilitar ações de escrita na interface.
+- Validar todas as operações no ambiente real.
+
+## Fora do escopo
+
+A antiga prévia visual do perfil do Instagram e a página separada de organização do feed foram retiradas do produto. O foco é o planejamento editorial, não a simulação do Instagram.
