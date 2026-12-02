@@ -3,7 +3,7 @@ const NOTION_VERSION = "2022-06-28";
 const CONTENT_DATA_SOURCE_ID = "68e086ed-8655-413f-aca0-53fe36ad82e0";
 const IDEAS_DATA_SOURCE_ID = "ec75898c-2fbc-4d40-8be0-19f8e3ac01bb";
 const ASSETS_DATA_SOURCE_ID = "3d40dbe6-469b-44ef-b678-8fa30f9ce7f2";
-const PROFILE_DATABASE_ID = "bd79b8d1f3194107bb7a173511604c54";
+const PROFILE_DATA_SOURCE_ID = "e82f8a29-82ef-4397-aebf-cd62f1222cc4";
 
 function getText(property) {
   if (!property) return "";
@@ -52,6 +52,7 @@ function normalizePost(page) {
     editorial: getText(p["Editoria"]),
     format: getText(p["Formato"]),
     status: getText(p["Status"]),
+    brand: getText(p["Marca"]),
     category: getText(p["Categoria"]),
     pillar: getText(p["Pilar editorial"]),
     objectives: getMultiSelect(p["Objetivos"]),
@@ -72,6 +73,7 @@ function normalizeIdea(page) {
     status: getText(p["Status"]) || "Nova",
     topic: getText(p["Tema"]),
     source: getText(p["Origem"]),
+    brand: getText(p["Marca"]),
     createdAt: p["Criada em"]?.date?.start || page.created_time,
     notionUrl: page.url,
     updatedAt: page.last_edited_time
@@ -101,6 +103,7 @@ function normalizeProfile(page) {
   const photos = getFiles(p["Foto do perfil"]);
   return {
     id: page.id,
+    brand: getText(p["Marca"]),
     name: getText(p["Nome exibido"]),
     username: getText(p["@ do Instagram"]),
     bio: getText(p["Bio"]),
@@ -126,6 +129,12 @@ export default {
     };
 
     if (request.method === "OPTIONS") return new Response(null, { headers });
+    const selectedBrand = url.searchParams.get("brand");
+    const validBrands = ["Glermenrik", "Studio GH"];
+    const needsBrand = ["/api/profile", "/api/feed", "/api/notion-read-test", "/api/ideas", "/api/assets"].includes(url.pathname);
+    if (needsBrand && (!selectedBrand || !validBrands.includes(selectedBrand))) {
+      return Response.json({ ok: false, error: "Informe uma marca válida: Glermenrik ou Studio GH." }, { status: 400, headers });
+    }
     if (request.method !== "GET" && request.method !== "POST") {
       return Response.json({ ok: false, error: "Método não permitido" }, { status: 405, headers });
     }
@@ -212,12 +221,13 @@ export default {
         if (typeof payload.key !== "string" || payload.key !== env.CONTENT_STUDIO_WRITE_KEY) {
           return Response.json({ ok: false, error: "Chave de edição inválida" }, { status: 401, headers });
         }
+        const brand = typeof payload.brand === "string" ? payload.brand.trim() : "";
         const title = typeof payload.title === "string" ? payload.title.trim() : "";
         const note = typeof payload.note === "string" ? payload.note.trim() : "";
         const topic = typeof payload.topic === "string" ? payload.topic.trim() : "";
         const source = typeof payload.source === "string" ? payload.source.trim() : "";
         const allowedTopics = ["Design", "Tecnologia", "Arte", "Cultura", "Negócios", "Pessoal"];
-        if (!title || title.length > 180 || note.length > 2000 || source.length > 2000 ||
+        if (!validBrands.includes(brand) || !title || title.length > 180 || note.length > 2000 || source.length > 2000 ||
             (topic && !allowedTopics.includes(topic))) {
           return Response.json({ ok: false, error: "Dados inválidos. Informe um título de até 180 caracteres; anotação e origem são opcionais." }, { status: 400, headers });
         }
@@ -226,7 +236,8 @@ export default {
         }
         const properties = {
           "Ideia": { title: [{ text: { content: title } }] },
-          "Status": { status: { name: "Nova" } }
+          "Status": { status: { name: "Nova" } },
+          "Marca": { select: { name: brand } }
         };
         if (note) properties["Anotação"] = { rich_text: [{ text: { content: note } }] };
         if (topic) properties["Tema"] = { select: { name: topic } };
@@ -249,6 +260,7 @@ export default {
           body: JSON.stringify({
             page_size: 50,
             ...(cursor ? { start_cursor: cursor } : {}),
+            filter: { property: "Marca", select: { equals: selectedBrand } },
             sorts: [{ timestamp: "created_time", direction: "descending" }]
           })
         }, "2025-09-03");
@@ -263,10 +275,10 @@ export default {
         return Response.json(response, { headers });
       }
       if (url.pathname === "/api/profile") {
-        const data = await notionRequest(`/databases/${PROFILE_DATABASE_ID}/query`, {
+        const data = await notionRequest(`/data_sources/${PROFILE_DATA_SOURCE_ID}/query`, {
           method: "POST",
-          body: JSON.stringify({ page_size: 1, sorts: [{ property: "Perfil", direction: "ascending" }] })
-        });
+          body: JSON.stringify({ page_size: 1, filter: { property: "Marca", select: { equals: selectedBrand } } })
+        }, "2025-09-03");
         return Response.json({ ok: true, profile: data.results[0] ? normalizeProfile(data.results[0]) : null }, { headers });
       }
       if (url.pathname === "/api/notion-read-test" || url.pathname === "/api/feed") {
@@ -282,7 +294,10 @@ export default {
             body: JSON.stringify({
               page_size: Math.min(100, pageSize - allResults.length),
               ...(startCursor ? { start_cursor: startCursor } : {}),
-              filter: { property: "Data", date: { is_not_empty: true } },
+              filter: { and: [
+                { property: "Data", date: { is_not_empty: true } },
+                { property: "Marca", select: { equals: selectedBrand } }
+              ] },
               sorts: [{ property: "Data", direction: "ascending" }, { timestamp: "created_time", direction: "ascending" }]
             })
           }, "2025-09-03");
