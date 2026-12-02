@@ -1,7 +1,9 @@
 const NOTION_VERSION = "2022-06-28";
 
 const CONTENT_DATA_SOURCE_ID = "68e086ed-8655-413f-aca0-53fe36ad82e0";
-const PROFILE_DATABASE_ID = "bd79b8d1f3194107bb7a173511604c54";
+const IDEAS_DATA_SOURCE_ID = "ec75898c-2fbc-4d40-8be0-19f8e3ac01bb";
+const ASSETS_DATA_SOURCE_ID = "3d40dbe6-469b-44ef-b678-8fa30f9ce7f2";
+const PROFILE_DATA_SOURCE_ID = "e82f8a29-82ef-4397-aebf-cd62f1222cc4";
 
 function getText(property) {
   if (!property) return "";
@@ -50,6 +52,7 @@ function normalizePost(page) {
     editorial: getText(p["Editoria"]),
     format: getText(p["Formato"]),
     status: getText(p["Status"]),
+    brand: getText(p["Marca"]),
     category: getText(p["Categoria"]),
     pillar: getText(p["Pilar editorial"]),
     objectives: getMultiSelect(p["Objetivos"]),
@@ -61,11 +64,46 @@ function normalizePost(page) {
   };
 }
 
+function normalizeIdea(page) {
+  const p = page.properties || {};
+  return {
+    id: page.id,
+    title: getText(p["Ideia"]) || "Ideia sem título",
+    note: getText(p["Anotação"]),
+    status: getText(p["Status"]) || "Nova",
+    topic: getText(p["Tema"]),
+    source: getText(p["Origem"]),
+    brand: getText(p["Marca"]),
+    createdAt: p["Criada em"]?.date?.start || page.created_time,
+    notionUrl: page.url,
+    updatedAt: page.last_edited_time
+  };
+}
+
+function normalizeAsset(page) {
+  const p = page.properties || {};
+  const files = getFiles(p["Arquivo"]);
+  return {
+    id: page.id,
+    name: getText(p["Nome"]) || "Material sem título",
+    type: getText(p["Tipo"]),
+    category: getText(p["Categoria"]),
+    tags: getMultiSelect(p["Tags"]),
+    brand: getText(p["Marca"]),
+    description: getText(p["Descrição"]),
+    driveUrl: getPropertyValue(p["Link do Drive"]),
+    files,
+    notionUrl: page.url,
+    updatedAt: page.last_edited_time
+  };
+}
+
 function normalizeProfile(page) {
   const p = page.properties || {};
   const photos = getFiles(p["Foto do perfil"]);
   return {
     id: page.id,
+    brand: getText(p["Marca"]),
     name: getText(p["Nome exibido"]),
     username: getText(p["@ do Instagram"]),
     bio: getText(p["Bio"]),
@@ -91,6 +129,12 @@ export default {
     };
 
     if (request.method === "OPTIONS") return new Response(null, { headers });
+    const selectedBrand = url.searchParams.get("brand");
+    const validBrands = ["Glermenrik", "Studio GH"];
+    const needsBrand = ["/api/profile", "/api/feed", "/api/notion-read-test", "/api/ideas", "/api/assets"].includes(url.pathname);
+    if (needsBrand && (!selectedBrand || !validBrands.includes(selectedBrand))) {
+      return Response.json({ ok: false, error: "Informe uma marca válida: Glermenrik ou Studio GH." }, { status: 400, headers });
+    }
     if (request.method !== "GET" && request.method !== "POST") {
       return Response.json({ ok: false, error: "Método não permitido" }, { status: 405, headers });
     }
@@ -164,11 +208,77 @@ export default {
         const data = await notionRequest("/users/me");
         return Response.json({ ok: true, message: "Conexão com Notion funcionando", integration: data.name || "Content Studio API" }, { headers });
       }
-      if (url.pathname === "/api/profile") {
-        const data = await notionRequest(`/databases/${PROFILE_DATABASE_ID}/query`, {
+      if (url.pathname === "/api/ideas" && request.method === "POST") {
+        if (!env.CONTENT_STUDIO_WRITE_KEY || !env.CONTENT_STUDIO_WRITE_KEY.trim()) {
+          return Response.json({ ok: false, error: "Chave de edição não configurada no Worker" }, { status: 503, headers });
+        }
+        let payload;
+        try { payload = await request.json(); }
+        catch { return Response.json({ ok: false, error: "Corpo JSON inválido" }, { status: 400, headers }); }
+        if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+          return Response.json({ ok: false, error: "Corpo da requisição inválido" }, { status: 400, headers });
+        }
+        if (typeof payload.key !== "string" || payload.key !== env.CONTENT_STUDIO_WRITE_KEY) {
+          return Response.json({ ok: false, error: "Chave de edição inválida" }, { status: 401, headers });
+        }
+        const brand = typeof payload.brand === "string" ? payload.brand.trim() : "";
+        const title = typeof payload.title === "string" ? payload.title.trim() : "";
+        const note = typeof payload.note === "string" ? payload.note.trim() : "";
+        const topic = typeof payload.topic === "string" ? payload.topic.trim() : "";
+        const source = typeof payload.source === "string" ? payload.source.trim() : "";
+        const allowedTopics = ["Design", "Tecnologia", "Arte", "Cultura", "Negócios", "Pessoal"];
+        if (!validBrands.includes(brand) || !title || title.length > 180 || note.length > 2000 || source.length > 2000 ||
+            (topic && !allowedTopics.includes(topic))) {
+          return Response.json({ ok: false, error: "Dados inválidos. Informe um título de até 180 caracteres; anotação e origem são opcionais." }, { status: 400, headers });
+        }
+        if (source && !/^https?:\/\//i.test(source)) {
+          return Response.json({ ok: false, error: "A origem precisa ser um link http ou https." }, { status: 400, headers });
+        }
+        const properties = {
+          "Ideia": { title: [{ text: { content: title } }] },
+          "Status": { status: { name: "Nova" } },
+          "Marca": { select: { name: brand } }
+        };
+        if (note) properties["Anotação"] = { rich_text: [{ text: { content: note } }] };
+        if (topic) properties["Tema"] = { select: { name: topic } };
+        if (source) properties["Origem"] = { url: source };
+        const created = await notionRequest("/pages", {
           method: "POST",
-          body: JSON.stringify({ page_size: 1, sorts: [{ property: "Perfil", direction: "ascending" }] })
-        });
+          body: JSON.stringify({
+            parent: { type: "data_source_id", data_source_id: IDEAS_DATA_SOURCE_ID },
+            properties
+          })
+        }, "2025-09-03");
+        return Response.json({ ok: true, idea: normalizeIdea(created) }, { status: 201, headers });
+      }
+      if (url.pathname === "/api/ideas" || url.pathname === "/api/assets") {
+        const isIdeas = url.pathname === "/api/ideas";
+        const dataSourceId = isIdeas ? IDEAS_DATA_SOURCE_ID : ASSETS_DATA_SOURCE_ID;
+        const cursor = url.searchParams.get("cursor");
+        const data = await notionRequest(`/data_sources/${dataSourceId}/query`, {
+          method: "POST",
+          body: JSON.stringify({
+            page_size: 50,
+            ...(cursor ? { start_cursor: cursor } : {}),
+            filter: { property: "Marca", select: { equals: selectedBrand } },
+            sorts: [{ timestamp: "created_time", direction: "descending" }]
+          })
+        }, "2025-09-03");
+        const records = (data.results || []).map(isIdeas ? normalizeIdea : normalizeAsset);
+        const response = {
+          ok: true,
+          total: records.length,
+          hasMore: Boolean(data.has_more),
+          nextCursor: data.next_cursor || null
+        };
+        response[isIdeas ? "ideas" : "assets"] = records;
+        return Response.json(response, { headers });
+      }
+      if (url.pathname === "/api/profile") {
+        const data = await notionRequest(`/data_sources/${PROFILE_DATA_SOURCE_ID}/query`, {
+          method: "POST",
+          body: JSON.stringify({ page_size: 1, filter: { property: "Marca", select: { equals: selectedBrand } } })
+        }, "2025-09-03");
         return Response.json({ ok: true, profile: data.results[0] ? normalizeProfile(data.results[0]) : null }, { headers });
       }
       if (url.pathname === "/api/notion-read-test" || url.pathname === "/api/feed") {
@@ -184,7 +294,10 @@ export default {
             body: JSON.stringify({
               page_size: Math.min(100, pageSize - allResults.length),
               ...(startCursor ? { start_cursor: startCursor } : {}),
-              filter: { property: "Data", date: { is_not_empty: true } },
+              filter: { and: [
+                { property: "Data", date: { is_not_empty: true } },
+                { property: "Marca", select: { equals: selectedBrand } }
+              ] },
               sorts: [{ property: "Data", direction: "ascending" }, { timestamp: "created_time", direction: "ascending" }]
             })
           }, "2025-09-03");
@@ -208,7 +321,7 @@ export default {
       return Response.json({
         service: "content-studio-api",
         status: "online",
-        endpoints: ["/api/health", "/api/notion-test", "/api/profile", "/api/feed"]
+        endpoints: ["/api/health", "/api/notion-test", "/api/profile", "/api/feed", "/api/ideas", "/api/assets"]
       }, { headers });
     } catch (error) {
       return Response.json({ ok: false, error: error.message }, { status: 500, headers });
