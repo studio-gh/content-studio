@@ -1,9 +1,10 @@
-name: Validate Content Studio Worker
+name: Validate Content Studio
 
 on:
   pull_request:
     paths:
       - "worker.js"
+      - "index.html"
       - ".github/workflows/validate-worker.yml"
   workflow_dispatch:
 
@@ -23,3 +24,7 @@ jobs:
           node-version: "22"
       - name: Validate Worker module syntax
         run: node --check --input-type=module < worker.js
+      - name: Extract and validate application JavaScript
+        run: |
+          node -e "const fs=require('fs');const html=fs.readFileSync('index.html','utf8');const scripts=[...html.matchAll(/<script>([\\s\\S]*?)<\\/script>/g)].map(match=>match[1]);if(!scripts.length)throw new Error('No inline application script found');fs.writeFileSync('/tmp/content-studio-app.js',scripts.join('\n'));"
+          node --check /tmp/content-studio-app.js
