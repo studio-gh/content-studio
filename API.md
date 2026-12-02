@@ -22,7 +22,7 @@ O Notion permanece como fonte principal dos dados. O navegador conversa somente 
 - `GET /api/ideas?brand=Glermenrik`: Canto das Ideias da marca, 50 registros por página.
 - `GET /api/assets?brand=Glermenrik`: Biblioteca da marca, 50 registros por página.
 
-Todas as rotas de conteúdo exigem `brand=Glermenrik` ou `brand=Studio%20GH`. Não enviar uma chamada sem marca: a API responde `400`. Ideias e materiais retornam `hasMore` e `nextCursor`; enviar o cursor seguinte como parâmetro `cursor`.
+Todas as rotas de conteúdo exigem `brand=Glermenrik` ou `brand=Studio%20GH`. Não enviar uma chamada sem marca: a API responde `400`. Ideias e materiais retornam `hasMore` e `nextCursor`; enviar o cursor seguinte como parâmetro `cursor`. Registros antigos que ainda não têm Marca ficam intencionalmente fora das duas visões até serem classificados. Nenhum registro legado foi alterado automaticamente.
 
 ## Escrita atualmente disponível no Worker
 
